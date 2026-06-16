@@ -6,6 +6,7 @@ Authors: Thomas Waring
 module
 
 public import Cslib.Logics.Propositional.NaturalDeduction.Lemmas
+public import Cslib.Logics.Propositional.Semantics.DedekindMacneille
 public import Mathlib.Order.Heyting.Regular
 public import Mathlib.Data.Finset.Lattice.Fold
 public import Cslib.ForMathlib.Order.Heyting.Hom
@@ -306,6 +307,12 @@ instance propBoolean [Bot Atom] [IsClassical T] : BooleanAlgebra (Quotient T.pro
 def Theory.canonicalV (T : Theory Atom) : (Valuation Atom <| Quotient T.propositionSetoid) :=
   fun x => ⟦atom x⟧
 
+def Theory.canonicalVDM (T : Theory Atom) :
+    Valuation Atom
+      (OrderTheory.DedekindMacNeilleCompletion (Quotient T.propositionSetoid)) :=
+  fun x => (T.canonicalV x :
+    OrderTheory.DedekindMacNeilleCompletion (Quotient T.propositionSetoid))
+
 theorem Theory.canonicalV_spec [Inhabited Atom] (A : Proposition Atom) :
     T.canonicalV.interp A = ⟦A⟧ := by
   induction A with
@@ -313,6 +320,22 @@ theorem Theory.canonicalV_spec [Inhabited Atom] (A : Proposition Atom) :
   | and _ _ ihA ihB => simp! [min, SemilatticeInf.inf, Lattice.inf, ihA, ihB]
   | or _ _ ihA ihB => simp! [max, SemilatticeSup.sup, ihA, ihB]
   | impl _ _ ihA ihB => simp! [himp, ihA, ihB]
+
+theorem Theory.canonicalVDM_spec [Inhabited Atom] (A : Proposition Atom) :
+    T.canonicalVDM.interp A =
+      ((⟦A⟧ : Quotient T.propositionSetoid) :
+        OrderTheory.DedekindMacNeilleCompletion (Quotient T.propositionSetoid)) := by
+  induction A with
+  | atom _ => simp! [Theory.canonicalVDM, Theory.canonicalV]
+  | and A B ihA ihB =>
+    rw [Valuation.interp, ihA, ihB, ←OrderTheory.DedekindMacNeilleCompletion.coe_inf,
+      T.mk_inf_mk]
+  | or A B ihA ihB =>
+    rw [Valuation.interp, ihA, ihB, ←OrderTheory.DedekindMacNeilleCompletion.coe_sup,
+      T.mk_sup_mk]
+  | impl A B ihA ihB =>
+    rw [Valuation.interp, ihA, ihB, ←OrderTheory.DedekindMacNeilleCompletion.coe_himp,
+      T.mk_himp_mk]
 
 theorem Theory.lindenbaum_complete [Inhabited Atom] {A : Proposition Atom} :
     (T.canonicalV ⊨ A) ↔ DerivableIn T A := by
@@ -322,23 +345,43 @@ theorem Theory.lindenbaum_complete [Inhabited Atom] {A : Proposition Atom} :
 theorem Theory.tValid_canonicalV [Inhabited Atom] : T.canonicalV ⊨ T :=
   fun _ hA => T.lindenbaum_complete.mpr ⟨ax hA⟩
 
+theorem Theory.tValid_canonicalVDM [Inhabited Atom] : T.canonicalVDM ⊨ T :=
+  fun A hA => by
+    rw [Valuation.PValid, T.canonicalVDM_spec]
+    have hq : (⟦A⟧ : Quotient T.propositionSetoid) = ⊤ := by
+      simpa [Valuation.PValid, T.canonicalV_spec] using T.tValid_canonicalV A hA
+    simp [hq]
+
 theorem Theory.complete [Inhabited Atom] {A : Proposition Atom} :
     DerivableIn T A ↔
-    ∀ {H : Type u} [GeneralizedHeytingAlgebra H] {v : Valuation Atom H}, (v ⊨ T) → v ⊨ A := by
+    ∀ {H : Type u} [HeytingAlgebra H] {v : Valuation Atom H}, (v ⊨ T) → v ⊨ A := by
   constructor
   · intro hA H _ v hv
     exact DerivableIn.sound' hv hA
   · intro h
-    exact T.lindenbaum_complete.mp <| h T.tValid_canonicalV
+    have hDM : T.canonicalVDM ⊨ A := h (v := T.canonicalVDM) T.tValid_canonicalVDM
+    rw [Valuation.PValid, T.canonicalVDM_spec] at hDM
+    have hq : (⟦A⟧ : Quotient T.propositionSetoid) = ⊤ := by
+      exact (OrderTheory.coe' (α := Quotient T.propositionSetoid)).injective (by
+        change
+          ((⟦A⟧ : Quotient T.propositionSetoid) :
+              OrderTheory.DedekindMacNeilleCompletion (Quotient T.propositionSetoid)) =
+            ((⊤ : Quotient T.propositionSetoid) :
+              OrderTheory.DedekindMacNeilleCompletion (Quotient T.propositionSetoid))
+        simpa using hDM)
+    exact T.lindenbaum_complete.mp <| by
+      simpa [Valuation.PValid, T.canonicalV_spec] using hq
 
 theorem MPL.complete [Inhabited Atom] {A : Proposition Atom} :
     DerivableIn (MPL (Atom := Atom)) A ↔
-    ∀ {H : Type u} [GeneralizedHeytingAlgebra H] {v : Valuation Atom H}, v ⊨ A := by
+    ∀ {H : Type u} [HeytingAlgebra H] {v : Valuation Atom H}, v ⊨ A := by
   constructor
   · intro hA H _ v
     exact DerivableIn.sound' (Valuation.MPL_valid _) hA
   · intro h
-    exact MPL.lindenbaum_complete.mp h
+    exact (Theory.complete (T := MPL (Atom := Atom))).mpr (by
+      intro H _ v _
+      exact h (v := v))
 
 theorem IPL.complete [Bot Atom] {A : Proposition Atom} :
     DerivableIn (IPL (Atom := Atom)) A ↔
